@@ -112,6 +112,11 @@ dialog>div{padding:0 16px 24px}
 a.b{display:grid;place-items:center;text-decoration:none}a{color:var(--act)}button:disabled{opacity:.6}
 .two{display:grid;gap:36px}@media(min-width:860px){.two{grid-template-columns:repeat(2,minmax(0,1fr));gap:64px}}
 .st{margin:0;padding-left:24px;display:grid;gap:16px}.st li{padding-left:6px;max-width:62ch}.st li::marker{font-weight:800;color:var(--act)}
+#bd{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:22px;max-width:760px}#bd button{background:var(--soft);border-radius:12px;padding:10px 14px;text-align:left;min-height:64px;display:grid;align-content:start}#bd b{font-weight:800;font-size:17px}#bd span{font-size:15px}
+.tl{display:grid;gap:6px}.tl button{min-height:50px;border-radius:10px;background:var(--soft);display:flex;align-items:center;gap:14px;padding:0 16px;font-weight:500}.tl b{font-size:20px;font-weight:800;width:16px}.tl [aria-pressed=true]{background:var(--act);color:var(--acti)}
+.av{margin:16px 0 6px}.a3{grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 16px}#up{margin-bottom:28px}
+#ch .y{height:0}
+#ch svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}#ch polyline{fill:none;stroke:var(--act);stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linejoin:round}#ch u{position:absolute;width:8px;height:8px;margin:0 0 -4px -4px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 1.5px var(--bg);pointer-events:none;opacity:.75}
 </style>
 <main id="view"></main>
 <script type="text/plain" id="gs">
@@ -120,7 +125,7 @@ a.b{display:grid;place-items:center;text-decoration:none}a{color:var(--act)}butt
  * Lo script vede soltanto questo foglio.
  * @OnlyCurrentDoc
  */
-const CHIAVE = '__CHIAVE__';
+const CHIAVE = '__CHIAVE__', VERSIONE = 2;
 
 function doGet() {
   return ContentService.createTextOutput("Registro attivo. Copia l'indirizzo di questa pagina nell'app, alla voce Dati.");
@@ -158,21 +163,23 @@ function sincronizza(q) {
     if (put.length > 5) sh.getRange(1, 1, righe.length, 3).setNumberFormat('@').setValues(righe);
     else Object.keys(miei).forEach(id => sh.getRange(dove[id] + 1, 1, 1, 3).setNumberFormat('@').setValues([righe[dove[id]]]));
     sh.hideSheet();
-    try { registri(ss, righe); } catch (x) { console.error(x); }
+  }
+  if ((put.length && !conflitto || q.visto !== VERSIONE)) {
+    try { registri(ss, righe, q.col || []); } catch (x) { console.error(x); }
   }
   return {
-    ok: !conflitto, rev: rev, foglio: ss.getUrl(),
+    ok: !conflitto, rev: rev, ver: VERSIONE, foglio: ss.getUrl(),
     docs: righe.filter(r => r[1] > q.since && !miei[r[0]]).map(r => ({ id: r[0], v: r[2] ? JSON.parse(r[2]) : null }))
   };
 }
 
 /* Fogli leggibili, riscritti dai dati a ogni salvataggio */
-function registri(ss, righe) {
+function registri(ss, righe, col) {
   const M = ['k', 'c', 'g', 'p', 'f'], d1 = x => Math.round(x * 10) / 10;
   const testo = s => { s = String(s); return /^[=+\-@']/.test(s) ? "'" + s : s; };
   const leggi = p => righe.filter(r => r[2] && r[0].indexOf(p) === 0).map(r => [r[0].slice(p.length), JSON.parse(r[2])]);
   const cfg = (leggi('cfg/')[0] || [0, {}])[1], ob = cfg.goals || {}, nomi = cfg.names || [];
-  const giorni = leggi('days/').sort((a, b) => a[0] < b[0] ? 1 : -1), reg = [], tot = [];
+  const giorni = leggi('days/').sort((a, b) => a[0] < b[0] ? 1 : -1), reg = [], tot = {};
   giorni.forEach(g => {
     const t = [0, 0, 0, 0, 0]; let cibi = 0;
     g[1].meals.forEach((m, n) => m.items.forEach(i => {
@@ -180,11 +187,16 @@ function registri(ss, righe) {
       v.forEach((x, j) => t[j] += x); cibi++;
       reg.push([g[0], testo(nomi[n] || 'Pasto ' + (n + 1)), testo(i.n), i.u ? testo(i.q + ' × ' + i.u) : i.q + ' g', d1(gr)].concat(v.map(d1)));
     }));
-    if (cibi) tot.push([g[0]].concat(t.map(d1)));
+    if (cibi) tot[g[0]] = t.map(d1);
   });
+  // una riga per giorno: totali del cibo e, accanto, massa, sonno e stanchezza
+  const corpo = {}; leggi('body/').forEach(b => corpo[b[0]] = b[1]);
+  const date = Object.keys(Object.assign({}, tot, corpo)).sort().reverse();
+  const sommario = date.map(d => [d].concat(tot[d] || ['', '', '', '', ''], col.map(c => { const v = (corpo[d] || {})[c[0]]; return v == null ? '' : v; })));
   const nut = ['Kcal', 'Carboidrati', 'Grassi', 'Proteine', 'Fibre'];
   tabella(ss, 'Registro', ['Data', 'Pasto', 'Alimento', 'Quantità', 'Grammi'].concat(nut), reg, true);
-  tabella(ss, 'Giornate', ['Data'].concat(nut), tot, true);
+  tabella(ss, 'Giornate', ['Data'].concat(nut, col.map(c => c[1])), sommario, true);
+  if (date.length) col.forEach((c, i) => ss.getSheetByName('Giornate').getRange(2, 7 + i, date.length, 1).setNumberFormat(c[2]));
   tabella(ss, 'Alimenti', ['Alimento (valori per 100 g)'].concat(nut, ['Unità', 'Grammi per unità', 'Porzione abituale (g)']),
     leggi('foods/').map(x => x[1]).sort((a, b) => a.n < b.n ? -1 : 1)
       .map(f => [testo(f.n)].concat(M.map(x => f[x] || 0), [testo(f.u || ''), f.ug || '', f.pu && f.ug ? f.pq * f.ug : f.pq])), false);
@@ -262,23 +274,26 @@ function apply(day,o){
 
 /* ---------- dati: IndexedDB sul dispositivo, foglio Google come registro comune ----------
    S = ultimo stato condiviso (o tutto, se non collegato). q = modifiche non ancora sul foglio. V = S + q, quello che si vede. */
-let S={foods:{},sets:{},cfg:{},days:{}}, q=[], V=S, X={rev:0}, idb=null, busy=false, pc=0, wr=Promise.resolve(), err='', lastN=0, syT, again=false;
+let S={foods:{},sets:{},cfg:{},days:{},body:{}}, q=[], V=S, X={rev:0}, idb=null, busy=false, pc=0, wr=Promise.resolve(), err='', lastN=0, syT, again=false;
+const VER=2, COL=[['m','Massa (kg)','0.0#'],['b','A letto alle','HH:mm'],['w','Sveglia alle','HH:mm'],['h','Ore a letto','0.00'],['t','Stanchezza (1-5)','0']]; // colonne del corpo nel foglio
 const bc=window.BroadcastChannel?new BroadcastChannel('diario'):null;
 const kOf=o=>o.d?'days/'+o.d:o.c==='cfg'?'cfg/main':o.c+'/'+o.id, cut=k=>{const i=k.indexOf('/');return[k.slice(0,i),k.slice(i+1)]};
 const getD=(s,k)=>{const[c,i]=cut(k);return c==='cfg'?(Object.keys(s.cfg).length?s.cfg:undefined):s[c][i]};
 const setD=(s,k,v)=>{const[c,i]=cut(k);if(c==='cfg')s.cfg=v||{};else if(!s[c])return;else if(v)s[c][i]=v;else delete s[c][i]};
-const allD=s=>[...['foods','sets','days'].flatMap(c=>Object.entries(s[c]).map(([i,v])=>[c+'/'+i,v])),...(Object.keys(s.cfg).length?[['cfg/main',s.cfg]]:[])];
+const allD=s=>[...['foods','sets','days','body'].flatMap(c=>Object.entries(s[c]).map(([i,v])=>[c+'/'+i,v])),...(Object.keys(s.cfg).length?[['cfg/main',s.cfg]]:[])];
 function merge(k,cur,v){ // unione senza perdere nulla: collegamento di un dispositivo e ripristino di un backup
-  if(!cur)return clone(v);if(k==='cfg/main')return{...v,...cur};if(!k.startsWith('days/'))return cur;
+  if(!cur)return clone(v);if(k==='cfg/main'||k.startsWith('body/'))return{...v,...cur};if(!k.startsWith('days/'))return cur;
   const d=clone(cur);for(const m of v.meals){let x=d.meals.find(y=>y.id===m.id);if(!x)d.meals.push(x={id:m.id,items:[]});for(const i of m.items)if(!dayItems(d).some(y=>y.i===i.i))x.items.push(clone(i))}return d}
-const fold=(cur,o)=>o.seed?merge(kOf(o),cur,o.v):o.d?{...apply(cur?clone(cur):undefined,o),d:o.d}:o.v?clone(o.v):undefined;
-function recompute(){V={foods:{...S.foods},sets:{...S.sets},cfg:S.cfg,days:{...S.days}};for(const o of q)setD(V,kOf(o),fold(getD(V,kOf(o)),o))}
+const hrs=(b,w)=>{if(!b||!w)return null;const p=s=>{const[a,c]=s.split(':');return a*60+ +c};return Math.round((p(w)-p(b)+1440)%1440/60*100)/100};
+function patch(cur,p){const o={...cur,...p};for(const k in o)if(o[k]==null)delete o[k];const h=hrs(o.b,o.w);if(h!=null)o.h=h;else delete o.h;return Object.keys(o).length?o:undefined}
+const fold=(cur,o)=>o.seed?merge(kOf(o),cur,o.v):o.d?{...apply(cur?clone(cur):undefined,o),d:o.d}:o.p?patch(cur,o.p):o.v?clone(o.v):undefined;
+function recompute(){V={foods:{...S.foods},sets:{...S.sets},cfg:S.cfg,days:{...S.days},body:{...S.body}};for(const o of q)setD(V,kOf(o),fold(getD(V,kOf(o)),o))}
 
 const openDb=()=>new Promise((ok,ko)=>{const r=indexedDB.open('diario',1);r.onupgradeneeded=()=>{for(const n of['docs','ops','meta'])r.result.createObjectStore(n)};r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
 function write(fn){if(!idb)return;wr=wr.then(()=>new Promise((ok,ko)=>{const t=idb.transaction(['docs','ops','meta'],'readwrite');fn(n=>t.objectStore(n));t.oncomplete=ok;t.onerror=t.onabort=()=>ko(t.error)})).then(()=>bc&&bc.postMessage(1)).catch(e=>{err=e&&e.name==='QuotaExceededError'?'Spazio del dispositivo pieno':'Non riesco a salvare sul dispositivo';status()});return wr}
 const all=(t,n)=>new Promise((ok,ko)=>{const s=t.objectStore(n),a=s.getAllKeys(),b=s.getAll();b.onsuccess=()=>ok(a.result.map((k,i)=>[k,b.result[i]]));b.onerror=()=>ko(b.error)});
 async function load(){if(!idb)return;let c,d,o,m;do{c=pc;await wr;const t=idb.transaction(['docs','ops','meta']);[d,o,m]=await Promise.all([all(t,'docs'),all(t,'ops'),all(t,'meta')])}while(c!==pc);
-  const s={foods:{},sets:{},cfg:{},days:{}};for(const[k,v]of d)setD(s,k,v);S=s;q=o.map(x=>x[1]);X={rev:0,...Object.fromEntries(m)};recompute()}
+  const s={foods:{},sets:{},cfg:{},days:{},body:{}};for(const[k,v]of d)setD(s,k,v);S=s;q=o.map(x=>x[1]);X={rev:0,...Object.fromEntries(m)};recompute()}
 if(bc)bc.onmessage=async()=>{await load();refresh();status()};
 let bulk=false; // nei ripristini ricalcola una volta sola
 function push(o){
@@ -303,10 +318,10 @@ async function sync(){
     for(let t=0;t<30;t++){
       const ks=[],ops=[];for(const o of q){const k=kOf(o);if(!ks.includes(k)){if(ks.length>=400)break;ks.push(k)}ops.push(o)}
       const put=ks.map(id=>{let v=getD(S,id);for(const o of ops)if(kOf(o)===id)v=fold(v,o);return{id,v:v??null}});
-      const r=await call(X.url,{k:X.key,since:X.rev,put});
+      const r=await call(X.url,{k:X.key,since:X.rev,put,col:COL,visto:X.sv||0});
       if(r.err==='nuovo'){seedAll();continue}if(r.err)throw Error(r.err);
       const ch=[...r.docs,...(r.ok?put:[])],done=r.ok?new Set(ops):new Set;
-      for(const x of ch)setD(S,x.id,x.v);q=q.filter(o=>!done.has(o));X.rev=r.rev;X.sheet=r.foglio;X.last=Date.now();pc++;const M=clone(X);
+      for(const x of ch)setD(S,x.id,x.v);q=q.filter(o=>!done.has(o));X.rev=r.rev;X.sheet=r.foglio;X.sv=r.ver||1;X.last=Date.now();pc++;const M=clone(X);
       write(s=>{for(const x of ch)x.v?s('docs').put(clone(x.v),x.id):s('docs').delete(x.id);for(const o of done)s('ops').delete(o.n);for(const k in M)s('meta').put(M[k],k)});
       recompute();if(ch.length)refresh();err='';if(r.ok&&!q.length)break;
     }};
@@ -314,7 +329,7 @@ async function sync(){
   busy=false;status();if(tab==='dati'&&!D.open)syncBox();if(again&&!err)sync();
 }
 /* tutto ciò che c'è qui torna in coda, da unire a ciò che c'è sul foglio */
-function seedAll(){recompute();pc++;q=allD(V).map(([k,v])=>{const[c,i]=cut(k);return{seed:1,v,n:lastN=Math.max(lastN+1,Date.now()*100),...(c==='days'?{d:i}:{c,id:i})}});S={foods:{},sets:{},cfg:{},days:{}};X.rev=0;recompute();
+function seedAll(){recompute();pc++;q=allD(V).map(([k,v])=>{const[c,i]=cut(k);return{seed:1,v,n:lastN=Math.max(lastN+1,Date.now()*100),...(c==='days'?{d:i}:{c,id:i})}});S={foods:{},sets:{},cfg:{},days:{},body:{}};X.rev=0;recompute();
   const ops=clone(q),M=clone(X);write(s=>{s('docs').clear();s('ops').clear();for(const o of ops)s('ops').put(o,o.n);for(const k in M)s('meta').put(M[k],k)})}
 async function link(url,key){
   if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url))throw Error("L'indirizzo deve iniziare con https://script.google.com/ e finire con /exec.");
@@ -347,7 +362,7 @@ function band(){
 }
 const names=i=>i.map(x=>x.n).join(', ');
 function vDiario(){
-  const ms=mealsOf(date),nof=!Object.keys(V.foods).length,none=!dayItems(V.days[date]).length,p=prevDays(date)[0];let h='';
+  const ms=mealsOf(date),nof=!Object.keys(V.foods).length,none=!dayItems(V.days[date]).length,p=prevDays(date)[0];let h=strip();
   if(nof&&none)h+=`<div class="empty"><h2>Crea il primo alimento</h2><p>Copi i valori dall'etichetta una volta sola e indichi la porzione che mangi di solito. Da lì in poi lo aggiungi con un tocco.</p><button class="b" data-a="newfood">Nuovo alimento</button>${(V.cfg.goals)?'':'<button class="lnk" data-tab="obiettivi">Imposta gli obiettivi giornalieri</button>'}</div>`;
   else if(none&&p&&V.days[p].meals.filter(m=>m.items.length).length>1)h+=`<button class="cp" data-a="copyday" data-k="${p}" style="margin:0 0 20px"><b>Copia tutta la giornata: ${esc(dname(p).toLowerCase())}</b><small>${N(sum(dayItems(V.days[p])).k)} kcal, poi togli o cambi quello che serve</small></button>`;
   h+='<div id="meals">'+ms.map((m,n)=>{const t=sum(m.items),l=m.items.length?null:likeBefore(date,n);
@@ -366,20 +381,62 @@ function vAlimenti(){const sets=Object.entries(V.sets);
   return `<div class="hd"><h1 style="font-size:28px">Alimenti</h1><button class="b" data-a="newfood">Nuovo</button></div><input id="fq" type="search" placeholder="Cerca" aria-label="Cerca alimento" value="${esc(fq)}" style="margin-bottom:8px"><div class="cols" id="fl">${foodRows()}</div>`
   +`<h2 style="margin:32px 0 6px">Pasti pronti</h2>`+(sets.length?'<div class="cols">'+sets.map(([id,s])=>`<div class="row"><span><strong>${esc(s.n)}</strong><small>${esc(names(s.items))}</small></span><em>${N(sum(fresh(s.items)).k)}</em><button class="lnk" data-a="delset" data-s="${esc(id)}">Elimina</button></div>`).join('')+'</div>':`<p class="m">Dal menu ⋯ di un pasto scegli "Salva come pasto pronto": lo ritrovi qui e nell'elenco quando aggiungi.</p>`)}
 
-function stats(){const t=today(),ds=[];for(let i=rng-1;i>=0;i--){const d=shift(t,-i),it=dayItems(V.days[d]);ds.push({d,t:it.length?sum(it):null})}
-  const past=ds.filter(x=>x.t&&x.d!==t),a={};for(const m of M)a[m]=past.length?past.reduce((s,x)=>s+x.t[m],0)/past.length:0;return{ds,a,n:past.length}}
+/* ---------- corpo: massa e ore a letto al mattino, stanchezza la sera ----------
+   body/AAAA-MM-GG = {m: kg, b: a letto alle, w: sveglia alle, h: ore a letto, t: stanchezza 1-5}. La notte appartiene al giorno del risveglio. */
+const TL=['','Per niente','Poco','Abbastanza','Molto','Distrutto'];
+const hm=h=>{const t=Math.round(h*60);return Math.floor(t/60)+' h'+(t%60?' '+String(t%60).padStart(2,'0'):'')};
+const hour=()=>new Date().getHours(), nowT=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const eve=d=>d===today()&&hour()<4?shift(d,-1):d; // dopo mezzanotte la sera è ancora quella di ieri
+const B=d=>V.body[d]||{}, setB=(d,p)=>push({c:'body',id:d,p});
+const ma7=d=>{let s=0,n=0;for(let i=0;i<7;i++){const m=B(shift(d,-i)).m;if(m){s+=m;n++}}return n?s/n:null};
+function strip(){if(date>today())return'';const b=B(date),e=eve(date),t=B(e).t,nb=B(shift(e,1)).b;
+  const l=[b.m?inp(b.m)+' kg':'',b.h!=null?hm(b.h)+' a letto':b.b?'A letto dalle '+b.b:''].filter(Boolean),r=[t?`Stanchezza ${t} su 5`:'',nb?'A letto alle '+nb:''].filter(Boolean);
+  const bt=(a,n,x,hint)=>`<button data-a="${a}"><small>${n}</small>${x.length?`<b>${esc(x[0])}</b>${x[1]?`<span>${esc(x[1])}</span>`:''}`:`<span>${hint}</span>`}</button>`;
+  return `<div id="bd">${bt('morn','Mattina',l,'Segna massa e sonno')}${bt('even',e!==date?'Sera di ieri':'Sera',r,'Segna la stanchezza')}</div>`}
+function mornOpen(){const d=date,b=B(d),pd=Object.keys(V.body).filter(k=>k<d&&V.body[k].m).sort().pop(),a=ma7(d),pre=d===today()&&b.b&&!b.w&&hour()<11;
+  open(head('Mattina',esc(dname(d)))+`<form class="f" id="bmf" data-d="${d}" novalidate><label>Massa (kg)<input id="bm" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${inp(b.m)}" placeholder="${pd?inp(V.body[pd].m):'Es. 78,4'}"></label>${pd?`<p class="m" style="margin-top:-8px">Ultima: ${inp(V.body[pd].m)} kg, ${esc(dname(pd).toLowerCase())}${a?`. Media 7 giorni: ${nf1.format(a)} kg`:''}</p>`:''}
+    <div class="g2"><label>A letto alle<input type="time" id="bb" value="${esc(b.b||'')}"></label><label>Sveglia alle<input type="time" id="bw" value="${esc(b.w||(pre?nowT():''))}"></label></div><p class="pv" id="bmp"></p><p id="be" role="alert" style="color:var(--act);font-weight:600" hidden></p><button class="b">Salva</button></form>`,true);
+  bodyCalc(pre);$('bm').focus();$('bm').select()}
+function bodyCalc(pre){const h=hrs($('bb').value,$('bw').value);$('bmp').textContent=h!=null?`${hm(h)} a letto.${pre===true?' La sveglia è l\'ora attuale: correggila se serve.':''}`:'La sera tocca "Vado a letto adesso" nel riquadro Sera: al mattino trovi l\'ora già scritta.'}
+function bodySave(f){const s=$('bm').value.trim(),m=num(s);if(s&&(m<20||m>400)){$('be').textContent='Controlla la massa: scrivila in kg, per esempio 78,4.';$('be').hidden=false;$('bm').focus();return}
+  const d=f.dataset.d,old=B(d),p={m:s?m:null,b:$('bb').value||null,w:$('bw').value||null};if(['m','b','w'].some(k=>(old[k]??null)!==p[k]))setB(d,p);close();toast('Mattina salvata')}
+function evenOpen(){const d=eve(date),t=B(d).t,nb=B(shift(d,1)).b,live=date===today()&&(hour()>=15||hour()<4);
+  open(head('Quanto sei stanco?',esc(dname(d)))+`<div class="f" data-d="${d}"><div class="tl">${[1,2,3,4,5].map(n=>`<button data-a="tired" data-n="${n}" aria-pressed="${n===t}"><b>${n}</b>${TL[n]}</button>`).join('')}</div>${nb?`<p class="pv">A letto alle ${esc(nb)}.</p>`:''}<div class="bts">${live?`<button class="b s" data-a="bed">${nb?"Aggiorna all'ora attuale":'Vado a letto adesso'}</button>`:''}<button class="b" data-a="close">Fatto</button></div></div>`,true)}
+const BA={morn:mornOpen,even:evenOpen,
+  tired:t=>{const d=t.closest('[data-d]').dataset.d,n=+t.dataset.n;setB(d,{t:B(d).t===n?null:n});for(const b of t.parentNode.children)b.setAttribute('aria-pressed',+b.dataset.n===B(d).t)},
+  bed:t=>{const d=shift(t.closest('[data-d]').dataset.d,1),o=B(d),n=nowT();setB(d,{b:n,w:null});close();toast(`A letto alle ${n}. Buonanotte`,()=>setB(d,{b:o.b??null,w:o.w??null}))}};
+
+/* ---------- storico ---------- */
+const BL={m:'Massa',h:'A letto',t:'Stanchezza'}, NM={...ML,...BL};
+const show=(k,v)=>k==='m'?nf1.format(v)+' kg':k==='h'?hm(v):k==='t'?nf1.format(v)+' su 5':N(v)+(k==='k'?' kcal':' g');
 const nice=x=>{const p=10**Math.floor(Math.log10(x||1));for(const s of[1,1.5,2,3,4,5,6,8,10])if(s*p>=x)return s*p};
 function vStorico(){
-  const{ds,a,n}=stats(),g=V.cfg.goals||{},u=met==='k'?' kcal':' g',G=g[met],mx=nice(Math.max(1,G||0,...ds.map(x=>x.t?x.t[met]:0))*1.02),logged=ds.filter(x=>x.t);
+  const t0=today(),ds=[];for(let i=rng-1;i>=0;i--){const d=shift(t0,-i),it=dayItems(V.days[d]);ds.push({d,t:it.length?sum(it):null,b:V.body[d]||null})}
+  const past=ds.filter(x=>x.t&&x.d!==t0),n=past.length,isB=k=>k in BL,at=(x,k)=>isB(k)?x.b?x.b[k]:undefined:x.t?x.t[k]:undefined;
+  const avg=k=>{const l=(isB(k)?ds:past).map(x=>at(x,k)).filter(v=>v!=null);return l.length?l.reduce((a,b)=>a+b,0)/l.length:null};
+  const g=V.cfg.goals||{},G=g[met],vals=ds.map(x=>at(x,met)),ok=vals.filter(v=>v!=null);
   let h=`<div class="hd"><h1 style="font-size:28px">Storico</h1><div class="seg">${[7,30,90].map(r=>`<button data-a="rng" data-r="${r}" aria-pressed="${r===rng}">${r} gg</button>`).join('')}</div></div>`;
-  h+=`<p class="m">${n?`Media al giorno su ${n} ${n===1?'giorno registrato':'giorni registrati'}, oggi escluso.`:'La media compare dal primo giorno completo: oggi non viene contato perché è ancora in corso.'}</p>`;
-  h+='<div class="av">'+M.map(m=>`<button data-a="met" data-k="${m}" aria-pressed="${m===met}">${ML[m]}<b>${n?N(a[m]):'–'}</b><span>${g[m]?'di '+N(g[m]):m==='k'?'kcal':'g'}</span></button>`).join('')+'</div>';
-  const s=sel&&ds.find(x=>x.d===sel);
-  h+=`<div id="rd">${s?`<b>${esc(fd(s.d,{weekday:'long',day:'numeric',month:'long'}))}: ${s.t?N(s.t[met])+u:'niente registrato'}</b><button class="lnk" data-a="go" data-d="${s.d}">Apri</button>`:`<span class="m">${ML[met]} per giorno${G?`, la linea tratteggiata è l'obiettivo di ${N(G)}${u}`:''}. Tocca una barra per il dettaglio.</span>`}</div>`;
-  h+=`<div id="ch" style="gap:${rng>30?1:2}px" role="img" aria-label="${ML[met]} al giorno negli ultimi ${rng} giorni">${[1,.5].map(f=>`<div class="y" style="bottom:${f*100}%"><span>${N(mx*f)}</span></div>`).join('')}${ds.map(x=>`<div class="c${x.d===sel?' sel':''}"><i style="height:${x.t?x.t[met]/mx*100:0}%"></i></div>`).join('')}${G?`<div class="gl" style="bottom:${G/mx*100}%"></div>`:''}</div><div id="cx"><span>${esc(fd(ds[0].d,{day:'numeric',month:'short'}))}</span><span>oggi</span></div>`;
-  h+=`<h2 style="margin:32px 0 6px">Giorni registrati</h2>`+(logged.length?'<div class="cols hi">'+logged.reverse().map(x=>`<button class="row" data-a="go" data-d="${x.d}"><span><strong>${esc(dname(x.d))}</strong><small>${mac(x.t)}</small></span><em>${N(x.t.k)} kcal</em></button>`).join('')+'</div>':'<p class="m">Nessun giorno registrato in questo periodo.</p>');
+  h+=`<p class="m">${n?`Cibo: media al giorno su ${n} ${n===1?'giorno registrato':'giorni registrati'}, oggi escluso.`:'La media del cibo compare dal primo giorno completo: oggi non viene contato perché è ancora in corso.'}</p>`;
+  const tile=(k,v,s)=>`<button data-a="met" data-k="${k}" aria-pressed="${k===met}">${NM[k]}<b>${v}</b><span>${s}</span></button>`;
+  h+='<div class="av">'+M.map(m=>{const a=avg(m);return tile(m,a==null?'–':N(a),g[m]?'di '+N(g[m]):m==='k'?'kcal':'g')}).join('')+'</div><div class="av a3">'
+    +['m','h','t'].map(m=>{const a=avg(m);return tile(m,a==null?'–':m==='h'?hm(a):nf1.format(a),m==='m'?'kg, media':m==='h'?'in media':'su 5')}).join('')+'</div>';
+  let lo=0,hi=met==='t'?5:nice(Math.max(met==='h'?8:1,G||0,...ok)*1.02),tk;
+  if(met==='m'){lo=ok.length?Math.floor(Math.min(...ok)-.5):0;hi=ok.length?Math.ceil(Math.max(...ok)+.5):100;if((hi-lo)%2)hi++}
+  tk=met==='t'?[5,3,1]:met==='m'?[hi,(hi+lo)/2,lo]:[hi,hi/2];const y=v=>(v-lo)/(hi-lo)*100;
+  const s=sel&&ds.find(x=>x.d===sel),sv=s&&at(s,met);
+  let note=`${NM[met]} per giorno${G?`, la linea tratteggiata è l'obiettivo di ${show(met,G)}`:''}. Tocca una barra per il dettaglio.`;
+  if(met==='m'){const k=ds.filter(x=>x.b&&x.b.m),a=k.length&&ma7(k[0].d),z=k.length&&ma7(k[k.length-1].d),df=z-a;note=k.length?`Punti: misure. Linea: media 7 giorni, ora ${show('m',z)}${k.length>7?`, ${Math.abs(df)<.05?'stabile':(df>0?'+':'−')+nf1.format(Math.abs(df))+' kg'} nel periodo`:''}.`:'Segna la massa dal riquadro Mattina del Diario: qui vedi misure e media a 7 giorni.'}
+  else if(isB(met)&&!ok.length)note=met==='h'?'Segna le ore a letto dai riquadri Mattina e Sera del Diario.':'Segna la stanchezza dal riquadro Sera del Diario.';
+  h+=`<div id="rd">${s?`<b>${esc(fd(s.d,{weekday:'long',day:'numeric',month:'long'}))}: ${sv!=null?show(met,sv):'niente registrato'}</b><button class="lnk" data-a="go" data-d="${s.d}">Apri</button>`:`<span class="m">${note}</span>`}</div>`;
+  const pts=met==='m'?ds.map((x,i)=>x.b&&x.b.m?[(i+.5)/rng*100,y(x.b.m),y(ma7(x.d))]:0).filter(Boolean):[];
+  h+=`<div id="ch" style="gap:${rng>30?1:2}px" role="img" aria-label="${NM[met]} negli ultimi ${rng} giorni">${met==='m'&&!ok.length?'':tk.map(v=>`<div class="y" style="bottom:${y(v)}%"><span>${met==='h'?nf1.format(v)+' h':nf1.format(v)}</span></div>`).join('')}${ds.map((x,i)=>`<div class="c${x.d===sel?' sel':''}">${met==='m'||vals[i]==null?'':`<i style="height:${y(vals[i])}%"></i>`}</div>`).join('')}${G?`<div class="gl" style="bottom:${y(G)}%"></div>`:''}`
+    +(pts.length?`<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map(p=>p[0].toFixed(2)+','+(100-Math.max(0,Math.min(100,p[2]))).toFixed(2)).join(' ')}"/></svg>${pts.map(p=>`<u style="left:${p[0].toFixed(2)}%;bottom:${p[1].toFixed(2)}%"></u>`).join('')}`:'')
+    +`</div><div id="cx"><span>${esc(fd(ds[0].d,{day:'numeric',month:'short'}))}</span><span>oggi</span></div>`;
+  const log=ds.filter(x=>x.t||x.b).reverse(),bl=b=>b?[b.m?inp(b.m)+' kg':'',b.h!=null?hm(b.h)+' a letto':'',b.t?'stanchezza '+b.t:''].filter(Boolean).join(' · '):'';
+  h+=`<h2 style="margin:32px 0 6px">Giorni registrati</h2>`+(log.length?'<div class="cols hi">'+log.map(x=>`<button class="row" data-a="go" data-d="${x.d}"><span><strong>${esc(dname(x.d))}</strong><small>${[x.t?mac(x.t):'',bl(x.b)].filter(Boolean).join('<br>')}</small></span><em>${x.t?N(x.t.k)+' kcal':''}</em></button>`).join('')+'</div>':'<p class="m">Nessun giorno registrato in questo periodo.</p>');
   return h;
 }
+
 function vObiettivi(){const g=V.cfg.goals||{};
   return `<div style="max-width:520px"><h1 style="font-size:28px;margin-bottom:6px">Obiettivi giornalieri</h1><p class="m" style="margin-bottom:18px">Lascia vuoto quello che non vuoi seguire.</p><form class="f" id="gform" novalidate><div class="g2">`
   +[['c','Carboidrati (g)'],['g','Grassi (g)'],['p','Proteine (g)'],['f','Fibre (g)']].map(([m,l])=>`<label>${l}<input id="go_${m}" inputmode="decimal" autocomplete="off" value="${inp(g[m]||'')}"></label>`).join('')
@@ -402,7 +459,7 @@ function close(){if(D.open)D.close()}
 D.addEventListener('close',()=>{const f=onClose;onClose=null;pk=null;draft=null;if(f)f();render()});
 D.addEventListener('click',e=>{if(e.target===D)close()});
 const head=(t,s)=>`<div class="dh"><h2>${esc(t)}${s?`<br><small id="ds" style="font-weight:400">${s}</small>`:''}</h2><button class="x" data-a="close" aria-label="Chiudi">×</button></div>`;
-let tT;function toast(t,undo){$('tt').textContent=t;$('tu').hidden=!undo;$('tu').onclick=()=>{$('toast').hidden=true;undo();render()};(D.open?D:document.body).append($('toast'));$('toast').hidden=false;clearTimeout(tT);tT=setTimeout(()=>$('toast').hidden=true,undo?6000:2000)}
+let tT;function toast(t,undo,lab){$('tt').textContent=t;$('tu').textContent=lab||'Annulla';$('tu').hidden=!undo;$('tu').onclick=()=>{$('toast').hidden=true;undo();render()};(D.open?D:document.body).append($('toast'));$('toast').hidden=false;clearTimeout(tT);tT=setTimeout(()=>$('toast').hidden=true,lab?20000:undo?6000:2000)}
 
 /* scelta alimenti: ordinata per abitudine */
 let pk=null;
@@ -460,7 +517,7 @@ function foodSave(){const f=foodCalc(),e=$('fe');const say=(t,i)=>{e.textContent
 
 /* ---------- esportazione ---------- */
 async function save(kind){const days=V.days;let data,fn='diario-alimentare-'+today();
-  if(kind==='json'){data=JSON.stringify({versione:1,alimenti:V.foods,pastiPronti:V.sets,impostazioni:V.cfg,giorni:days},null,1);fn+='.json'}
+  if(kind==='json'){data=JSON.stringify({versione:1,alimenti:V.foods,pastiPronti:V.sets,impostazioni:V.cfg,giorni:days,corpo:V.body},null,1);fn+='.json'}
   else{const c=s=>{s=String(s);if(/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};const R=[['Data','Pasto','Alimento','Grammi','Kcal','Carboidrati','Grassi','Proteine','Fibre'].join(';')];
     for(const d of Object.keys(days).sort())days[d].meals.forEach((m,n)=>m.items.forEach(i=>R.push([d,c(mname(n)),c(i.n),inp(grams(i)),...M.map(x=>inp(val(i,x)))].join(';'))));data='\ufeff'+R.join('\r\n');fn+='.csv'}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:kind==='json'?'application/json':'text/csv;charset=utf-8'}));a.download=fn;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1e4)}
@@ -469,9 +526,10 @@ let inst=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();inst
 const newKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(36).padStart(2,'0')).join('');
 const when=t=>{const d=new Date(t);return(key(d)===today()?'oggi':fd(key(d)))+' alle '+d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})};
 const syncText=()=>(X.last?`Ultimo allineamento ${when(X.last)}. `:'')+(q.length?`${q.length===1?'Una modifica è':q.length+' modifiche sono'} ancora solo su questo dispositivo.`:'Tutto è sul foglio.')+(err?' '+err+'.':'');
-function syncBox(){const e=$('sx');if(e)e.textContent=syncText();else if(X.url&&!(document.activeElement&&document.activeElement.id==='su'))render()}
+function syncBox(){const e=$('sx');if(e&&!!$('up')===(X.sv||1)<VER)e.textContent=syncText();else if(X.url&&!(document.activeElement&&document.activeElement.id==='su'))render()}
 function vDati(){
   let h='<h1 style="font-size:28px;margin-bottom:16px">Dati</h1><div class="two"><section>';
+  if(X.url&&(X.sv||1)<VER)h+=`<div class="empty" id="up"><h2>Aggiorna lo script del foglio</h2><p>Massa, ore a letto e stanchezza sono già salvate e allineate tra i dispositivi. Per vederle anche nella scheda Giornate del foglio, aggiorna lo script una volta, dal PC.</p><ol class="st"><li><button class="b" data-a="cpscript">Copia lo script nuovo</button></li><li>Nel foglio apri Estensioni, Apps Script. Sostituisci tutto il codice e salva.</li><li>Esegui il deployment, Gestisci deployment, matita. In Versione scegli Nuova versione e conferma. Non creare un nuovo deployment: l'indirizzo cambierebbe.</li><li>Torna qui e premi Allinea ora.</li></ol></div>`;
   if(X.url)h+=`<h2>Registro su Foglio Google</h2><p class="pv" id="sx" style="margin:12px 0">${esc(syncText())}</p><div class="bts"><button class="b" data-a="sync">Allinea ora</button>${X.sheet&&X.sheet.startsWith('https://docs.google.com/')?`<a class="b s" href="${esc(X.sheet)}" target="_blank" rel="noopener">Apri il foglio</a>`:''}</div>
     <h2 style="margin-top:30px">Collega un altro dispositivo</h2><p class="m" style="margin:6px 0 12px">Copia il link e aprilo nel browser dell'altro dispositivo. Contiene la chiave del tuo registro: mandalo solo a te.</p><div class="bts"><button class="b s" data-a="cplink">Copia link</button></div><button class="lnk" data-a="unlink" style="margin-top:14px">Scollega questo dispositivo dal foglio</button>`;
   else h+=`<h2>Registro su Foglio Google</h2><p style="margin:6px 0 14px">Ora il diario è salvato solo su questo dispositivo. Collegando un tuo foglio hai il registro completo in Google Drive e gli stessi dati su telefono e PC. Conviene farlo dal PC, richiede circa 5 minuti.</p>
@@ -480,12 +538,12 @@ function vDati(){
     <li>Esegui il deployment, Nuovo deployment, tipo App web. Esegui come: te stesso. Accesso: Chiunque.</li>
     <li>Autorizza l'accesso. Google avvisa che l'app non è verificata, perché lo script è solo tuo: apri Avanzate e prosegui.</li>
     <li>Copia l'URL dell'app web, che finisce con /exec, e incollalo qui.<form class="f" id="lf" style="margin-top:8px" novalidate><input id="su" type="url" autocomplete="off" aria-label="URL dell'app web" placeholder="https://script.google.com/…/exec"><p id="le" role="alert" style="color:var(--act);font-weight:600" hidden></p><button class="b" id="lb">Collega</button></form></li></ol>`;
-  h+=`</section><section>${inst?'<h2>Installa</h2><p class="m" style="margin:6px 0 12px">Aggiunge l\'icona e apre il diario a schermo intero, anche offline.</p><div class="bts" style="margin-bottom:30px"><button class="b" data-a="install">Installa su questo dispositivo</button></div>':''}<h2>Backup</h2><p class="m" style="margin:6px 0 12px">Il backup contiene alimenti, giornate e obiettivi. Ripristinandolo si aggiunge quello che manca, senza cancellare nulla.</p><div class="bts"><button class="b s" data-a="json">Scarica backup</button><button class="b s" data-a="pickfile">Ripristina backup</button><button class="b s" data-a="csv">Scarica CSV</button></div><input type="file" id="bkf" accept=".json,application/json" hidden></section></div>`;
+  h+=`</section><section>${inst?'<h2>Installa</h2><p class="m" style="margin:6px 0 12px">Aggiunge l\'icona e apre il diario a schermo intero, anche offline.</p><div class="bts" style="margin-bottom:30px"><button class="b" data-a="install">Installa su questo dispositivo</button></div>':''}<h2>Backup</h2><p class="m" style="margin:6px 0 12px">Il backup contiene alimenti, giornate, massa, sonno, stanchezza e obiettivi. Ripristinandolo si aggiunge quello che manca, senza cancellare nulla.</p><div class="bts"><button class="b s" data-a="json">Scarica backup</button><button class="b s" data-a="pickfile">Ripristina backup</button><button class="b s" data-a="csv">Scarica CSV</button></div><input type="file" id="bkf" accept=".json,application/json" hidden><p class="m" style="margin-top:28px">Versione dell'app: ${VER}</p></section></div>`;
   return h}
 async function copy(t,ok){try{await navigator.clipboard.writeText(t);toast(ok)}catch(e){open(head('Copia il testo')+`<p class="m" style="margin-bottom:8px">Seleziona tutto e copia.</p><textarea readonly style="width:100%;height:300px;font:13px/1.4 monospace;color:inherit;background:var(--soft);border:0;border-radius:10px;padding:12px">${esc(t)}</textarea>`)}}
 const DA={
   sync:()=>{err='';sync()},
-  cpscript:()=>{if(!X.nk){X.nk=newKey();const k=X.nk;write(s=>s('meta').put(k,'nk'))}copy($('gs').textContent.trim().replace('__CHIAVE__',X.nk),'Script copiato')},
+  cpscript:()=>{if(!X.key&&!X.nk){X.nk=newKey();const k=X.nk;write(s=>s('meta').put(k,'nk'))}copy($('gs').textContent.trim().replace('__CHIAVE__',X.key||X.nk),'Script copiato')},
   cplink:()=>copy(location.origin+location.pathname+'#collega='+btoa(JSON.stringify([X.url,X.key])),'Link copiato'),
   unlink:()=>open(head('Scollegare il dispositivo?')+`<p style="margin-bottom:16px">I dati restano qui e sul foglio, ma non si aggiornano più a vicenda.${q.length?' Alcune modifiche non sono ancora sul foglio.':''}</p><div class="bts"><button class="b s" data-a="close">Annulla</button><button class="b" data-a="unlink2">Scollega</button></div>`,true),
   unlink2:()=>{unlink();close()},
@@ -500,6 +558,7 @@ async function restore(file){
     for(const[id,v]of Object.entries(b.alimenti))if(v&&v.n)push({seed:1,c:'foods',id,v});for(const[id,v]of Object.entries(b.pastiPronti||{}))if(v&&Array.isArray(v.items))push({seed:1,c:'sets',id,v});
     if(b.impostazioni&&Object.keys(b.impostazioni).length)push({seed:1,c:'cfg',id:'main',v:b.impostazioni});
     for(const[d,v]of Object.entries(b.giorni))if(/^\d{4}-\d\d-\d\d$/.test(d)&&v&&Array.isArray(v.meals)){push({seed:1,d,v});n++}
+    for(const[d,v]of Object.entries(b.corpo||{}))if(/^\d{4}-\d\d-\d\d$/.test(d)&&v)push({seed:1,c:'body',id:d,v});
     bulk=false;recompute();status();render();toast(`Backup ripristinato: ${Object.keys(b.alimenti).length} alimenti, ${n} giornate`)}
   catch(e){bulk=false;recompute();open(head('Backup non valido')+'<p>Questo file non è un backup del diario. Scegli il file .json scaricato da questa pagina.</p>',true)}}
 let hashLink=null;
@@ -531,13 +590,15 @@ document.addEventListener('click',e=>{
     delset:()=>{const s=V.sets[x.s];push({c:'sets',id:x.s,v:null});render();toast('Pasto pronto eliminato',()=>push({c:'sets',id:x.s,v:s}))},
     fpu:()=>{draft.pu=+x.u;const o=$('fo_pq'),ug=num($('fo_ug').value);o.value=draft.pu?(num(o.value)>=ug?inp(Math.round(num(o.value)/ug)):'1'):inp(num(o.value)*ug);foodCalc()},
     csv:()=>save('csv'),json:()=>save('json')};
-  if(a==='fpu'&&draft.pu===+x.u)return;if(A[a])A[a]();else if(DA[a])DA[a]();
+  if(a==='fpu'&&draft.pu===+x.u)return;if(A[a])A[a]();else if(DA[a])DA[a]();else if(BA[a])BA[a](t);
 });
 function addAll(m,items){const d=date;dayOp(d,{t:'add',m,items});if(D.open)close();else render();toast(items.length===1?'1 alimento aggiunto':items.length+' alimenti aggiunti',()=>items.forEach(i=>dayOp(d,{t:'del',i:i.i})))}
 document.addEventListener('input',e=>{const i=e.target;
   if(i.dataset.q!=null){const v=num(i.value);if(v)setQ(i.dataset.q,{q:v})}
   else if(i.id==='ps'){pk.s=i.value;pickList()}
   else if(i.id==='fq'){fq=i.value;$('fl').innerHTML=foodRows()}
+  else if(i.id==='bm')$('be').hidden=true;
+  else if(i.id==='bb'||i.id==='bw')bodyCalc();
   else if(i.id.startsWith('go_')){dirtyG=true;goalCalc()}
   else if(i.id.startsWith('fo_'))foodCalc()});
 document.addEventListener('focusin',e=>{if(e.target.dataset.q!=null||/^(fo_(?!n|u$)|go_)/.test(e.target.id))e.target.select()});
@@ -546,7 +607,7 @@ document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;const i=e.targ
   else if(i.dataset.q!=null){e.preventDefault();if(pk)i.blur();else close()}
   else if(i.id.startsWith('fo_')&&i.id!=='fo_pq'){e.preventDefault();const l=[...$('ff').querySelectorAll('input')];l[l.indexOf(i)+1].focus()}});
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target;
-  if(f.id==='ff')foodSave();else if(f.id==='lf')linkForm();
+  if(f.id==='ff')foodSave();else if(f.id==='lf')linkForm();else if(f.id==='bmf')bodySave(f);
   else if(f.id==='gform'){const g=goalCalc();dirtyG=false;push({c:'cfg',v:{...V.cfg,goals:g}});render();toast('Obiettivi salvati')}
   else if(f.id==='mf'){const n=+f.dataset.n,a=[...(V.cfg.names||[])];while(a.length<=n)a.push('');a[n]=$('mn').value.trim();push({c:'cfg',v:{...V.cfg,names:a}});close()}
   else if(f.id==='sf'){const n=$('sn').value.trim();if(!n){$('sn').focus();return}push({c:'sets',id:uid(),v:{n,items:clone(findMeal(f.dataset.m).items)}});close();toast('Pasto pronto salvato')}});
@@ -556,14 +617,16 @@ document.addEventListener('pointerdown',e=>{const c=e.target.closest('#ch');if(c
 document.addEventListener('click',e=>{const c=e.target.closest('#ch');if(!c)return;const r=c.getBoundingClientRect(),n=Math.min(rng-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*rng)));sel=shift(today(),n-rng+1);render()});
 document.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;const c=e.target.closest&&e.target.closest('#ch');if(!c)return;const r=c.getBoundingClientRect(),n=Math.min(rng-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*rng))),d=shift(today(),n-rng+1);if(d!==sel){sel=d;render()}});
 /* dopo mezzanotte l'app riaperta passa da sola al giorno nuovo */
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(q.length)sync();return}const t=today();if(t!==wasToday){if(date===wasToday&&!D.open){date=t;render()}wasToday=t}sync()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(q.length)sync();return}const t=today();if(t!==wasToday){if(date===wasToday&&!D.open){date=t;render()}wasToday=t}if(tab==='diario'&&!D.open)render();sync();checkNew()});
 
 /* ---------- avvio ---------- */
+if('serviceWorker'in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data==='nuova')toast("È pronta una versione nuova dell'app",()=>location.reload(),'Aggiorna')});
+const checkNew=()=>navigator.serviceWorker&&navigator.serviceWorker.ready.then(r=>r.active.postMessage('controlla')).catch(()=>{});
 (async()=>{
   try{idb=await openDb();await load()}catch(e){idb=null}
   ready=true;recompute();render();status();readHash();sync();
   if(idb&&navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
-  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').then(checkNew).catch(()=>{});
 })();
 }
 </script>
